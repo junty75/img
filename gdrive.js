@@ -2619,104 +2619,10 @@
   ['phone_exif_cache', 'phone_exif_cache2', 'phone_exif_cache3', 'phone_exif_cache4', 'phone_guide_off'].forEach(function (k) { lsDel(k); });
   try { indexedDB.deleteDatabase('jty-photo'); } catch (e) {}
 
-  // ── 📂 사진 고르는 앱 (2026-12-01) ──
-  // 크롬 고르기 창(「사진 및 동영상」·「내 파일」 등)으로 고르면 안드로이드가 위치(GPS)를 지운다(img/CLAUDE.md 7-1절).
-  // 따로 설치한 파일 앱(사용자: 「파일관리자」)에서 사진을 골라 공유 → 「KMZ 뷰어」 로 보내면 위치가 남는다(사용자 확인).
-  // 웹페이지는 고르기 창의 앱을 지정할 수 없고, 다른 앱을 열어도 고른 결과를 돌려받지 못한다 → 📂 가 그 앱을 열고, 사진은 공유로 받는다.
-  // 크롬은 intent 링크에 BROWSABLE 을 붙여서 보통 앱은 바로 안 열리고 Play 스토어의 그 앱 화면이 뜰 수 있다 → 거기서 「열기」.
-  // 저장: localStorage photo_app = {pkg, name}  (pkg '' = 기본 고르기 창, 묻지 않음) / 없음 = 처음 누를 때 묻는다.
-  var LS_PAPP = 'photo_app';
-  var PAPP_LIST = [
-    ['파일 관리자+ (File Manager+)', 'com.alphainventor.filemanager'],
-    ['Material Files', 'me.zhanghai.android.files'],
-    ['CX 파일 탐색기', 'com.cxinventor.file.explorer'],
-    ['Files by Google', 'com.google.android.apps.nbu.files'],
-    ['Solid Explorer', 'pl.solidexplorer2'],
-    ['X-plore', 'com.lonelycatgames.Xplore']
-  ];
-  function isAndroid() { return /Android/i.test(navigator.userAgent || ''); }
-  function pappPkgFrom(s) {                // 패키지 이름 또는 Play 스토어 링크(…details?id=패키지) → 패키지
-    s = String(s || '').trim();
-    var m = s.match(/[?&]id=([A-Za-z0-9_.]+)/); if (m) s = m[1];
-    return /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(s) ? s : '';
-  }
-  function pappDefaultPicker() { if (fileInput) fileInput.click(); }
-  function pappLaunch(p) {
-    toast('📷 ' + esc(p.name) + ' 에서 사진을 골라 <b>공유 → 「KMZ 뷰어」</b>' +
-      (isVw() ? ' (브이월드 지도)' : ' (카카오 지도)') + '<br><span style="font-size:12px;">Play 스토어 화면이 뜨면 「열기」</span>', 6000);
-    var t0 = Date.now();
-    setTimeout(function () {             // 아무것도 안 열렸으면(화면이 그대로) 안내
-      if (!document.hidden && Date.now() - t0 < 4000) toast('앱이 안 열리면 홈 화면에서 ' + esc(p.name) + ' 을(를) 직접 여세요.<br>앱 바꾸기: 📂 길게 누르기', 6000);
-    }, 2500);
-    location.href = 'intent://#Intent;package=' + p.pkg + ';end';
-  }
-  function pappPanel(first) {
-    var cur = lsJson(LS_PAPP);
-    openPanel('<b style="font-size:15px;">📂 사진 고르는 앱</b>' +
-      '<div class="sec" style="border-top:none;margin-top:4px;padding-top:0;line-height:1.6;">' +
-      (first ? '휴대폰 기본 고르기 창(「사진 및 동영상」·갤러리·「내 파일」)으로 사진을 고르면 안드로이드가 <b>위치(GPS)를 지워서</b> 지도에 제자리로 못 놓습니다.<br>' : '') +
-      '따로 설치한 파일 앱을 정해 두면 📂 가 그 앱을 엽니다. 그 앱에서 사진을 골라 <b>공유 → 「KMZ 뷰어」</b>를 누르면 위치가 남은 채 들어옵니다.' +
-      '<div style="margin-top:8px;">' + PAPP_LIST.map(function (a, i) {
-        return '<label style="display:block;margin:4px 0;"><input type="radio" name="gpApp" value="' + i + '"' + (cur && cur.pkg === a[1] ? ' checked' : '') + '> ' + esc(a[0]) + '</label>';
-      }).join('') +
-      '<label style="display:block;margin:4px 0;"><input type="radio" name="gpApp" value="c"' + (cur && cur.pkg && !PAPP_LIST.some(function (a) { return a[1] === cur.pkg; }) ? ' checked' : '') + '> 다른 앱 — Play 스토어 링크 붙여넣기</label>' +
-      '<input type="text" id="gpAppLink" placeholder="https://play.google.com/store/apps/details?id=..." value="' + esc(cur && cur.pkg && !PAPP_LIST.some(function (a) { return a[1] === cur.pkg; }) ? cur.pkg : '') + '" style="width:100%;box-sizing:border-box;">' +
-      '<div style="color:#888;font-size:12px;">목록에 없으면: Play 스토어에서 쓰는 파일 앱 화면 → ⋮ → 공유 → 「링크 복사」 → 위 칸에 붙여넣기</div>' +
-      '<label style="display:block;margin:8px 0 4px;"><input type="radio" name="gpApp" value="d"' + (cur && !cur.pkg ? ' checked' : '') + '> 정하지 않음 — 기본 고르기 창 (사진 위치가 지워짐)</label>' +
-      '</div>' +
-      '<div style="color:#888;font-size:12px;margin-top:6px;">나중에 바꾸기: 📂 <b>길게 누르기</b> 또는 ⚙ 설정. 📂 길게 누르기에서 기본 고르기 창(지도 파일·GPX)도 열 수 있습니다.</div>' +
-      '</div><div class="sec btns"><button class="pri" id="gpAppSave">저장</button><button id="gpAppClose">' + (first ? '이번엔 기본 창으로' : '닫기') + '</button></div>');
-    $('gpAppClose').onclick = function () { closePanel(); if (first) pappDefaultPicker(); };
-    $('gpAppLink').oninput = function () { var r = document.querySelector('input[name=gpApp][value=c]'); if (r) r.checked = true; };
-    $('gpAppSave').onclick = function () {
-      var r = document.querySelector('input[name=gpApp]:checked');
-      if (!r) { alert('앱을 고르세요.'); return; }
-      var v = r.value, p;
-      if (v === 'd') p = { pkg: '', name: '기본 고르기 창' };
-      else if (v === 'c') {
-        var pkg = pappPkgFrom($('gpAppLink').value);
-        if (!pkg) { alert('Play 스토어 링크(…details?id=…) 또는 앱 패키지 이름을 넣으세요.'); return; }
-        p = { pkg: pkg, name: pkg };
-      } else p = { pkg: PAPP_LIST[+v][1], name: PAPP_LIST[+v][0] };
-      lsSet(LS_PAPP, JSON.stringify(p));
-      closePanel();
-      toast('📂 = ' + esc(p.name) + (p.pkg ? '<br>📂 를 누르면 그 앱이 열립니다' : ''), 3000);
-    };
-  }
-  function pappLongPanel() {
-    var cur = lsJson(LS_PAPP);
-    openPanel('<b style="font-size:15px;">📂 불러오기</b>' +
-      '<div class="sec" style="border-top:none;margin-top:4px;padding-top:0;">지금 사진 앱: <b>' + esc(cur ? cur.name : '정하지 않음') + '</b></div>' +
-      '<div class="sec btns" style="flex-direction:column;align-items:stretch;">' +
-      '<button class="pri" id="gpLDef">🗂 기본 고르기 창 (지도 파일·GPX·사진)</button>' +
-      '<button id="gpLChg">📂 사진 고르는 앱 바꾸기</button><button id="gpLClose">닫기</button></div>');
-    $('gpLDef').onclick = function () { closePanel(); pappDefaultPicker(); };
-    $('gpLChg').onclick = function () { pappPanel(false); };
-    $('gpLClose').onclick = closePanel;
-  }
-  var loadBtnEl = document.getElementById('loadBtn');
-  if (loadBtnEl && fileInput && isAndroid()) {
-    loadBtnEl.onclick = null;
-    loadBtnEl.style.userSelect = 'none'; loadBtnEl.style.webkitTouchCallout = 'none'; loadBtnEl.style.touchAction = 'none';
-    longPress(loadBtnEl, pappLongPanel, function () {
-      var p = lsJson(LS_PAPP);
-      if (!p) pappPanel(true);                 // 처음 = 앱 정하기
-      else if (p.pkg) pappLaunch(p);           // 정한 앱 열기 (사진은 공유로 받음)
-      else pappDefaultPicker();                // 기본 고르기 창
-    });
-  }
-
   // 설정 창의 섹션들 — 다른 설정을 넣을 땐 여기에 {html, bind} 를 하나 더 (위에서부터 차례로 보인다)
   var SETTINGS_SECTIONS = [
     { html: function () {
-        var p = lsJson(LS_PAPP);
-        return '<div class="sec" style="border-top:none;margin-top:4px;padding-top:0;"><b>📂 사진 고르는 앱</b> <span style="color:#888;font-size:12px;">(위치가 남게 — 휴대폰만)</span>' +
-          '<div style="margin-top:4px;">' + esc(p ? p.name : '정하지 않음 (📂 처음 누를 때 물음)') + '</div>' +
-          '<div class="btns"><button id="gsPApp">바꾸기</button></div></div>';
-      },
-      bind: function () { $('gsPApp').onclick = function () { pappPanel(false); }; } },
-    { html: function () {
-        var h = '<div class="sec"><b>🗺 지도 파일</b> <span style="color:#888;font-size:12px;">(PC 「🛰 지도저장」·지도 다운로더 .mbtiles)</span>';
+        var h = '<div class="sec" style="border-top:none;margin-top:4px;padding-top:0;"><b>🗺 지도 파일</b> <span style="color:#888;font-size:12px;">(PC 「🛰 지도저장」·지도 다운로더 .mbtiles)</span>';
         if (!fsSupported()) {
           h += '<div style="margin-top:4px;color:#c62828;">이 브라우저는 앱 안 저장소를 지원하지 않습니다.</div>' +
                '<div style="color:#888;font-size:12px;">크롬으로 열면 쓸 수 있습니다.</div>';

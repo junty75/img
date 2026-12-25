@@ -197,20 +197,20 @@
     /* ── 지도종류 선택 ── */
     /* 오른쪽 버튼 줄이 빗자루까지 296px 를 쓰므로 한 칸 아래(352px) */
     /* 「지도」 버튼 하나 → 누르면 왼쪽에 지도·영상·연도 버튼 3개(각각 목록이 펼쳐짐) */
-    #mapTypeBox { position: absolute; z-index: 1000; top: 352px; right: 11px; width: 58px; height: 60px; }
+    #mapTypeBox { position: absolute; z-index: 1000; top: 352px; right: 16px; width: 48px; height: 48px; }   /* 다른 버튼(.btn)과 같은 크기·줄 */
     #mapMenuBtn, #mapMenu label {
-      display: block; height: 60px; border: none; border-radius: 10px; background: #fff; color: #222;
+      display: block; height: 48px; border: none; border-radius: 8px; background: #fff; color: #222;
       box-shadow: 0 2px 8px rgba(0,0,0,0.3); cursor: pointer; text-align: center;
     }
-    #mapMenuBtn { width: 100%; padding: 0; font-size: 16px; font-weight: 700; }
+    #mapMenuBtn { width: 100%; padding: 0; font-size: 15px; font-weight: 700; }
     #mapTypeBox.show #mapMenuBtn { background: #1a73e8; color: #fff; }
     #mapMenuBtn.on { background: #fb8c00; color: #fff; }   /* 촬영연도를 고른 상태 */
     #mapMenu { display: none; position: absolute; top: 0; right: 100%; margin-right: 6px; gap: 5px; }
     #mapTypeBox.show #mapMenu { display: flex; }
     #mapMenu label { position: relative; width: 78px; }
-    #mapMenu span { position: absolute; top: 9px; left: 0; right: 0; font-size: 11px; color: #777; pointer-events: none; }
+    #mapMenu span { position: absolute; top: 5px; left: 0; right: 0; font-size: 10px; color: #777; pointer-events: none; }
     #mapMenu select {
-      -webkit-appearance: none; appearance: none; width: 100%; height: 100%; padding: 20px 2px 0; border: none; border-radius: 10px;
+      -webkit-appearance: none; appearance: none; width: 100%; height: 100%; padding: 15px 2px 0; border: none; border-radius: 8px;
       font-size: 14px; font-weight: 700; color: #222; text-align: center; text-align-last: center; cursor: pointer;
       background: linear-gradient(135deg, transparent 50%, #888 50%) no-repeat right 5px bottom 5px / 6px 6px;   /* 작은 세모 = 누르면 펼쳐짐 */
     }
@@ -219,7 +219,7 @@
     #mapMenu option { background: #fff; color: #222; font-weight: 400; }
     @media (max-height: 470px) {   /* 가로 화면: 아래로 밀려나지 않게 버튼 왼쪽으로, 3개는 그 아래로 */
       #mapTypeBox { top: 16px; right: 130px; }
-      #mapMenu { top: 66px; right: 0; margin-right: 0; }
+      #mapMenu { top: 54px; right: 0; margin-right: 0; }
     }
     #airYearMsg{display:none;position:absolute;bottom:96px;left:50%;transform:translateX(-50%);z-index:1002;
       padding:7px 14px;border-radius:14px;font-size:12px;font-weight:600;white-space:nowrap;
@@ -449,7 +449,7 @@
 <!-- 지도종류 선택 -->
 <div id="mapTypeBox">
   <button id="mapMenuBtn" onclick="toggleMapMenu()" title="지도 · 영상 · 촬영연도 고르기">지도</button>
-  <div id="mapMenu">
+  <div id="mapMenu" onchange="toggleMapMenu(false)">
     <label><span>지도</span><select id="mapProvSelect" onchange="setMapProv(this.value)" title="지도 (카카오 · 브이월드)">
       <option value="kakao" selected>카카오</option>
       <option value="vworld">브이월드</option>
@@ -2904,7 +2904,7 @@ function _applyBase() {
   _overs.forEach(n => map.addOverlayMapTypeId(T[n]));
 }
 function toggleMapMenu(on) { document.getElementById('mapTypeBox').classList.toggle('show', on); }
-document.addEventListener('pointerdown', e => {   // 바깥(지도 등)을 누르면 닫는다 — 고르는 동안은 열어 둔다
+document.addEventListener('pointerdown', e => {   // 바깥(지도 등)을 누르면 닫는다 (목록에서 고르면 #mapMenu 의 onchange 가 닫음)
   if (!e.target.closest || !e.target.closest('#mapTypeBox')) toggleMapMenu(false);
 }, true);
 function setMapProv(p) { _mapProv = p === 'vworld' ? 'vworld' : 'kakao'; _applyBase(); }

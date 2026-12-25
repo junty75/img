@@ -2714,10 +2714,22 @@
   css.textContent =
     '.pm-bg{position:fixed;inset:0;z-index:9000;background:transparent;}' +
     '.pm-dot{position:fixed;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#ff3d00;border:2px solid #fff;box-shadow:0 0 0 2px rgba(255,61,0,.35);pointer-events:none;}' +
-    '.pm-box{position:fixed;background:#fff;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,.3);padding:6px 0;min-width:150px;' +
+    '.pm-box{position:fixed;background:#fff;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,.3);padding:6px 0;min-width:150px;max-height:calc(100vh - 16px);overflow-y:auto;box-sizing:border-box;' +
       '-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}' +
     '.pm-box button{display:block;width:100%;border:none;background:none;text-align:left;padding:12px 18px;font-size:15px;color:#222;cursor:pointer;white-space:nowrap;}' +
     '.pm-box button:active{background:#f1f3f4;}' +
+    '.pm-sep{height:1px;margin:4px 0;background:#dadce0;}' +
+    // 🏠 여기 주소 — 핀 + 말풍선 (크기 0 상자 = 핀 끝)
+    '.ha-box{position:relative;width:0;height:0;transform-origin:0 0;}' +
+    '.ha-pin{position:absolute;left:-14px;top:-39px;width:29px;height:42px;max-width:none;pointer-events:none;}' +
+    '.ha-tag{position:absolute;bottom:50px;width:max-content;max-width:min(300px,calc(100vw - 16px));box-sizing:border-box;background:#fff;color:#222;border:1px solid #c0392b;' +
+      'border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.35);padding:6px 4px 8px 12px;font-size:13px;line-height:1.5;white-space:normal;word-break:keep-all;text-align:left;}' +
+    '.ha-tag.below{bottom:auto;top:16px;}' +
+    '.ha-h{display:flex;align-items:center;gap:6px;font-weight:700;font-size:15px;}.ha-t{flex:1;}' +
+    '.ha-h button{flex:none;width:36px;height:36px;border:none;background:none;font-size:22px;line-height:1;color:#666;cursor:pointer;padding:0;}' +
+    '.ha-r{padding-right:8px;}.ha-r b{color:#c0392b;margin-right:6px;}' +
+    '.ha-tail{position:absolute;left:-6px;bottom:44px;width:12px;height:12px;background:#fff;border:1px solid #c0392b;transform:rotate(45deg);box-sizing:border-box;}' +
+    '.ha-box.below .ha-tail{bottom:auto;top:10px;}' +
     // 왼쪽 위 주소 줄 아래 — 오른쪽 버튼 줄·아래 +/−·나침반을 가리지 않게
     '#measBar{position:fixed;left:10px;top:86px;z-index:2500;display:none;flex-direction:column;gap:8px;' +
       'background:rgba(0,0,0,.82);color:#fff;border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.4;width:calc(100vw - 160px);max-width:300px;box-sizing:border-box;}' +
@@ -3038,6 +3050,7 @@
     }
     var armed = false;
     items.concat([['✕ 취소', null]]).forEach(function (it) {
+      if (!it) { var hr = document.createElement('div'); hr.className = 'pm-sep'; box.appendChild(hr); return; }   // 구분선
       var b = document.createElement('button'); b.textContent = it[0];
       b.onclick = function (e) {
         e.stopPropagation();
@@ -3320,7 +3333,7 @@
     return true;
   };
   // 뒤로가기 = 점 하나 되돌리기, 다 지우면 재기 끝
-  window.measureOnBack = function () { if (!M) return false; undoPt(); return true; };
+  window.measureOnBack = function () { if (!M) return hereClear(); undoPt(); return true; };   // 재는 중이 아니면 🏠 여기 주소 표시 지우기
 
   // ── 문자 찾기·바꾸기 (길게 누른 곳의 문자 → 수정 창) ──
   // 카카오 라벨은 pointer-events:none 이라 누르면 지도가 받는다 → 화면 좌표로 직접 찾는다.
@@ -3415,6 +3428,157 @@
     } catch (e) { console.warn('마커 입력 실패', e); }
   }
 
+  // ── 🏠 여기 주소 (2026-12-25) — PC 지도와 같은 표시: 핀 + 토지 경계(빨강) + 주소·면적 말풍선. 보던 화면은 그대로 ──
+  //   · 표시만(저장·자동저장 대상 아님). 지우기 = 말풍선 × · 뒤로가기 · 다른 곳을 다시 고르거나 주소를 검색.
+  //   · 주소: 카카오 판 = 카카오 역지오코딩(없으면 행정구역), 브이월드 판 = 브이월드 주소(없으면 행정구역).
+  //     경계(브이월드 연속지적 LP_PA_CBND_BUBUN)를 받으면 그 필지의 지번을 우선 — 경계와 지번이 어긋나지 않게.
+  //   · 핀·말풍선은 크기 0 상자 하나(두 판 공통). 카카오 판은 지도를 돌리거나 확대(CSS)하므로 상자를 거꾸로 돌려 늘 바로 보이게.
+  var H = null;   // { box, tag, ov, shapes, tm, addr, road, bld, area, got }
+  function sanJoin(t) { return String(t || '').replace(/(^|\s)산 (\d)/g, '$1산$2'); }
+  function vwData(layer, lat, lng, geom) {
+    return vwJsonp('https://api.vworld.kr/req/data?service=data&request=GetFeature&data=' + layer + '&key=' + VW_DATA_KEY
+      + '&domain=' + encodeURIComponent(location.origin) + '&geomFilter=POINT(' + (+lng).toFixed(7) + ' ' + (+lat).toFixed(7) + ')'
+      + '&crs=EPSG:4326&format=json&size=5&page=1&geometry=' + geom + '&attribute=true', 10000).then(function (j) {
+      var r = j && j.response;
+      return (r && r.status === 'OK' && r.result.featureCollection.features[0]) || null;
+    }).catch(function () { return null; });
+  }
+  function hereAddr(lat, lng) {   // → Promise({ addr, road, bld })
+    if (isVw() || typeof geocoder === 'undefined' || !geocoder) {
+      return vwJsonp('https://api.vworld.kr/req/address?service=address&request=getAddress&version=2.0&crs=epsg:4326&point=' + lng + ',' + lat
+        + '&type=both&format=json&key=' + VW_DATA_KEY, 8000).then(function (j) {
+        var o = { addr: '', road: '', bld: '' }, r = j && j.response;
+        if (r && r.status === 'OK') (r.result || []).forEach(function (x) { o[x.type === 'road' ? 'road' : 'addr'] = x.text || ''; });
+        if (o.addr || o.road) return o;
+        return vwData('LT_C_ADRI_INFO', lat, lng, false).then(function (f) { o.addr = (f && f.properties.full_nm) || ''; return o; });
+      });
+    }
+    return new Promise(function (res) {
+      var t = setTimeout(function () { res(null); }, 8000), OK = kakao.maps.services.Status.OK;
+      function done(a, r, b) { clearTimeout(t); res({ addr: a || '', road: r || '', bld: b || '' }); }
+      geocoder.coord2Address(lng, lat, function (r, st) {
+        var a = st === OK && r && r[0], o = a && a.road_address;
+        if (a && a.address) { done(a.address.address_name, o && o.address_name, o && o.building_name); return; }
+        geocoder.coord2RegionCode(lng, lat, function (q, st2) {
+          var b = st2 === OK && q && (q.find(function (x) { return x.region_type === 'B'; }) || q[0]);
+          done(b && b.address_name);
+        });
+      });
+    });
+  }
+  function ringsArea(rings) {     // 링 [[lat,lng]..] 넓이 ㎡ — 첫 링 = 바깥, 나머지 = 구멍
+    var kx = 111320 * Math.cos(rings[0][0][0] * Math.PI / 180), ky = 110540;
+    return Math.abs(rings.reduce(function (sum, r, i) {
+      var a = 0;
+      r.forEach(function (p, k) { var q = r[(k + 1) % r.length]; a += p[1] * kx * q[0] * ky - q[1] * kx * p[0] * ky; });
+      return sum + (i ? -1 : 1) * Math.abs(a) / 2;
+    }, 0));
+  }
+  function hereDraw(polys) {      // polys = [[링, 구멍…]…]
+    if (isVw()) {
+      var src = new ol.source.Vector();
+      polys.forEach(function (rings) {
+        var f = new ol.Feature(new ol.geom.Polygon(rings.map(function (r) { return r.map(function (p) { return toProj(p[0], p[1]); }); })));
+        f.setStyle([new ol.style.Style({ fill: new ol.style.Fill({ color: 'rgba(255,0,0,0.1)' }), stroke: new ol.style.Stroke({ color: 'rgba(255,255,255,0.9)', width: 7 }) }),
+                    new ol.style.Style({ stroke: new ol.style.Stroke({ color: '#FF0000', width: 4 }) })]);
+        src.addFeature(f);
+      });
+      var lyr = new ol.layer.Vector({ source: src, zIndex: 94 });
+      vmap.addLayer(lyr); H.shapes.push(lyr);
+      return;
+    }
+    polys.forEach(function (rings) {
+      var paths = rings.map(function (r) { return r.map(function (p) { return new kakao.maps.LatLng(p[0], p[1]); }); });
+      H.shapes.push(new kakao.maps.Polygon({ map: map, path: paths.length === 1 ? paths[0] : paths, strokeWeight: 0, fillColor: '#FF0000', fillOpacity: 0.1, zIndex: 1 }));
+      paths.forEach(function (pa) {
+        H.shapes.push(new kakao.maps.Polyline({ map: map, path: pa, strokeWeight: 7, strokeColor: '#FFFFFF', strokeOpacity: 0.9, zIndex: 1 }));
+        H.shapes.push(new kakao.maps.Polyline({ map: map, path: pa, strokeWeight: 4, strokeColor: '#FF0000', strokeOpacity: 1, zIndex: 2 }));
+      });
+    });
+  }
+  function hereClear() {
+    if (!H) return false;
+    var h = H; H = null;
+    clearInterval(h.tm);
+    if (isVw()) { vmap.removeOverlay(h.ov); h.shapes.forEach(function (l) { vmap.removeLayer(l); }); }
+    else { h.ov.setMap(null); h.shapes.forEach(function (o) { o.setMap(null); }); }
+    return true;
+  }
+  function hereRender(cx, cy) {
+    var title = H.bld || H.addr || H.road || (H.got ? '주소 없음' : '주소 찾는 중…'), rows = [], el = H.tag;
+    if (H.addr && H.addr !== title) rows.push(['지번', H.addr]);
+    if (H.road && H.road !== title) rows.push(['도로명', H.road]);
+    if (H.area) rows.push(['면적', Math.round(H.area).toLocaleString() + ' ㎡ (' + Math.round(H.area / 3.305785).toLocaleString() + '평)']);
+    el.querySelector('.ha-t').textContent = title;
+    var body = el.querySelector('.ha-r'); body.textContent = '';
+    rows.forEach(function (r) {
+      var d = document.createElement('div'), b = document.createElement('b');
+      b.textContent = r[0]; d.appendChild(b); d.appendChild(document.createTextNode(r[1])); body.appendChild(d);
+    });
+    // 누른 자리가 화면 가장자리면 말풍선만 옆으로 밀고, 위쪽이면 핀 아래에 둔다(꼬리는 늘 핀).
+    // 오른쪽 단추 줄(지도보다 위)에 × 가 가리지 않게, 같은 높이에 단추가 있으면 그 왼쪽까지만 쓴다.
+    el.style.maxWidth = '';
+    var below = cy < el.offsetHeight + 130, right = innerWidth - 8;
+    for (var n = 0; n < 2; n++) {     // 폭을 줄이면 높이가 늘 수 있어 한 번 더
+      var hh = el.offsetHeight, top = below ? cy + 16 : cy - 50 - hh;
+      document.querySelectorAll('button').forEach(function (b) {
+        if (H.box.contains(b) || b.closest('.pm-bg')) return;
+        var q = b.getBoundingClientRect();
+        if (q.width && q.left > innerWidth / 2 && q.top < top + hh + 4 && q.bottom > top - 4) right = Math.min(right, q.left - 6);
+      });
+      el.style.maxWidth = Math.min(300, right - 8) + 'px';
+    }
+    el.classList.toggle('below', below);
+    var w = el.offsetWidth;
+    el.style.left = Math.max(8 - cx, Math.min(-w / 2, right - w - cx)) + 'px';
+  }
+  function hereUpright() {        // 카카오 판: 지도 회전·CSS 확대를 상쇄
+    if (!H || isVw()) return;
+    var r = typeof _mapRot === 'number' ? _mapRot : 0, s = typeof cssScale === 'number' && cssScale > 0 ? cssScale : 1;
+    var t = r || s !== 1 ? 'rotate(' + (-r) + 'deg) scale(' + (1 / s) + ')' : '';
+    if (H.xf !== t) { H.xf = t; H.box.style.transform = t; }
+  }
+  var _srchWrapped = false;
+  function openHere(lat, lng, cx, cy) {
+    hereClear();
+    try { clearSearchMarker(); } catch (e) {}
+    if (!_srchWrapped && typeof window.moveToSearchResult === 'function') {   // 주소를 검색하면 이 표시는 지운다
+      _srchWrapped = true;
+      var mv = window.moveToSearchResult;
+      window.moveToSearchResult = function () { hereClear(); return mv.apply(this, arguments); };
+    }
+    var box = document.createElement('div'); box.className = 'ha-box';
+    box.innerHTML = '<img class="ha-pin" alt="" src="https://t1.daumcdn.net/mapjsapi/images/2x/marker.png"><i class="ha-tail"></i>'
+      + '<div class="ha-tag"><div class="ha-h"><span class="ha-t"></span><button type="button" aria-label="닫기">×</button></div><div class="ha-r"></div></div>';
+    var tag = box.querySelector('.ha-tag');
+    ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'dblclick', 'contextmenu'].forEach(function (t) {
+      tag.addEventListener(t, function (e) { e.stopPropagation(); });
+    });
+    tag.querySelector('button').onclick = function (e) { e.stopPropagation(); hereClear(); };
+    var ov;
+    if (isVw()) { ov = new ol.Overlay({ element: box, position: toProj(lat, lng), positioning: 'top-left', stopEvent: true }); vmap.addOverlay(ov); }
+    else ov = new kakao.maps.CustomOverlay({ map: map, content: box, position: new kakao.maps.LatLng(lat, lng), xAnchor: 0, yAnchor: 0, zIndex: 10002, clickable: true });
+    var h = H = { box: box, tag: tag, ov: ov, shapes: [], addr: '', road: '', bld: '', area: 0, got: false, tm: setInterval(hereUpright, 150) };
+    function draw() { hereRender(cx, cy); box.classList.toggle('below', tag.classList.contains('below')); }
+    hereUpright(); draw(); setTimeout(function () { if (h === H) draw(); }, 0);
+    var parcel = '';
+    hereAddr(lat, lng).catch(function () { return null; }).then(function (d) {
+      if (h !== H) return;
+      h.got = true;
+      if (d) { h.addr = parcel || sanJoin(d.addr); h.road = d.road; h.bld = d.bld; }
+      draw();
+    });
+    vwData('LP_PA_CBND_BUBUN', lat, lng, true).then(function (f) {
+      if (h !== H || !f || !f.geometry) return;
+      var g = f.geometry, src = g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : [];
+      var polys = src.map(function (po) { return po.map(function (r) { return r.map(function (c) { return [c[1], c[0]]; }); }); });
+      if (!polys.length) return;
+      h.area = polys.reduce(function (a, p) { return a + ringsArea(p); }, 0);
+      parcel = sanJoin(f.properties && f.properties.addr); if (parcel) h.addr = parcel;
+      hereDraw(polys); draw();
+    });
+  }
+
   // ── 길게 누르기 메뉴 ──
   window.openPressMenu = function (lat, lng, cx, cy) {
     // 출발지를 지도에서 고르는 중 → 길게 누른 곳이 출발지
@@ -3423,13 +3587,19 @@
     var tx = findTextAt(cx, cy);                        // 문자 위를 길게 누름 → 수정 창
     if (tx) { openTextInput(lat, lng, tx); return; }
     pressMenu(cx, cy, '', [
-      ['📍 마커 입력', function () { addMarkerAt(lat, lng); }],
-      ['🔤 문자 입력', function () { openTextInput(lat, lng); }],
+      // 순서·구분선(null) = 2026-12-25 사용자 지정
+      ['🏠 여기 주소', function () { openHere(lat, lng, cx, cy); }],
+      ['🧭 길찾기', function () { openRouteStartMenu(lat, lng, cx, cy); }],
+      null,
+      ['🗺 지적도 불러오기', function () { window.loadCadastralAt(lat, lng); }],
+      ['📤 공유하기', function () { openShareLocation(lat, lng); }],
+      null,
       ['📏 거리 재기', function () { startMeasure('dist', lat, lng); }],
       ['📐 면적 재기', function () { startMeasure('area', lat, lng); }],
-      ['🧭 길찾기', function () { openRouteStartMenu(lat, lng, cx, cy); }],
-      ['🗺 지적도 불러오기', function () { window.loadCadastralAt(lat, lng); }],
-      ['📤 공유하기', function () { openShareLocation(lat, lng); }]
+      null,
+      ['🔤 문자 입력', function () { openTextInput(lat, lng); }],
+      ['📍 마커 입력', function () { addMarkerAt(lat, lng); }],
+      null
     ]);
   };
 

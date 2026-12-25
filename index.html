@@ -2865,22 +2865,29 @@ let _lastBaseType = 'HYBRID';
 let _terrainOn = false, _cadastralOn = false;
 
 let _imgSrc = '';        // 겹쳐 깐 영상: '' | 'VW' | 연도('2022')
+let _labelT = '';        // 지금 겹쳐 둔 지명·도로 층
+let _labelVw = false;    // 지명·도로를 브이월드 것으로 (브이월드를 고른 뒤 촬영연도로 가도 유지)
 let _labelOn = true;     // 지명·도로 글자를 같이 볼지 (위성+지도 = 켬, 위성사진 = 끔 — 촬영연도는 직전 선택을 따름)
 function changeMapType(value) {
   const T = kakao.maps.MapTypeId;
   if (_terrainOn)   { map.removeOverlayMapTypeId(T.TERRAIN);      _terrainOn  = false; }
   if (_cadastralOn) { map.removeOverlayMapTypeId(T.USE_DISTRICT); _cadastralOn = false; }
-  if (_imgSrc) { map.removeOverlayMapTypeId(T.OVERLAY); _imgSrc = ''; }
+  if (_labelT) { map.removeOverlayMapTypeId(T[_labelT]); _labelT = ''; }
+  _imgSrc = '';
   const year = (/^AIR_(\d{4})$/.exec(value) || [])[1] || '';
   document.getElementById('mapTypeSelect').classList.toggle('on', !!year);
   _airMsgShow('', null);
   if (year || value === 'VW_HYBRID' || value === 'VW_SAT') {
-    if (!year) _labelOn = value === 'VW_HYBRID';
+    if (!year) { _labelOn = value === 'VW_HYBRID'; _labelVw = true; }
     _imgSrc = year || 'VW';
     const n = 'JTY' + _imgSrc;
-    if (!T[n]) kakao.maps.Tileset.add(n, _warpTileset(year ? _airSource(year) : _VW_SOURCE));
+    if (!T[n]) kakao.maps.Tileset.add(n, _warpTileset(year ? _airSource(year) : _vwSource('Satellite')));
     map.setMapTypeId(T[n]);                              // 바탕 자체를 바꿔 카카오 위성은 받지 않게
-    if (_labelOn) map.addOverlayMapTypeId(T.OVERLAY);    // 지명·도로는 카카오 것
+    if (_labelOn) {
+      _labelT = _labelVw ? 'JTYVWLBL' : 'OVERLAY';
+      if (!T[_labelT]) kakao.maps.Tileset.add(_labelT, _warpTileset(_vwSource('Hybrid')));
+      map.addOverlayMapTypeId(T[_labelT]);
+    }
     if (year) _airCheck(600);
   } else if (value === 'TERRAIN') {
     map.setMapTypeId(T[_lastBaseType]);
@@ -2892,7 +2899,7 @@ function changeMapType(value) {
     _cadastralOn = true;
   } else {
     _lastBaseType = value;
-    _labelOn = value !== 'SKYVIEW';
+    _labelOn = value !== 'SKYVIEW'; _labelVw = false;
     map.setMapTypeId(T[value]);
   }
 }
@@ -2909,14 +2916,15 @@ const _nearLevel = (lo, hi, res, resOf) => {
   return b;
 };
 //  source = { bg, level(해상도), tileOf([경도,위도], L) → 소수 [열,행], corner(L,열,행) → [경도,위도], url(L,열,행) }
-const _VW_SOURCE = {
-  bg: '#e8e8e8',
+const _vwSource = lay => ({   // lay = 'Satellite' | 'Hybrid'(지명·도로만 든 투명 그림)
+  bg: lay === 'Hybrid' ? 'transparent' : '#e8e8e8',
+  label: lay === 'Hybrid',
   level: res => _nearLevel(6, 19, res, z => 156543.034 * Math.cos(36.3 * Math.PI / 180) / Math.pow(2, z)),
   tileOf: (p, z) => { const n = Math.pow(2, z), f = p[1] * Math.PI / 180;
     return [(p[0] + 180) / 360 * n, (1 - Math.log(Math.tan(f) + 1 / Math.cos(f)) / Math.PI) / 2 * n]; },
   corner: (z, c, r) => { const n = Math.pow(2, z); return [c / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * r / n))) * 180 / Math.PI]; },
-  url: (z, c, r) => 'https://cdn.vworld.kr/2d/Satellite/service/' + z + '/' + c + '/' + r + '.jpeg'
-};
+  url: (z, c, r) => 'https://cdn.vworld.kr/2d/' + lay + '/service/' + z + '/' + c + '/' + r + (lay === 'Satellite' ? '.jpeg' : '.png')
+});
 function _airSource(year) {
   return {
     bg: '#20242b',   // 그 해 촬영본이 없는 곳 = 어두운 빈 화면 (브이월드 판 가림판과 같은 색)
@@ -2960,20 +2968,23 @@ function _warpTileset(src) {
       const g = cv.getContext('2d'), W = 256 * res, X = x * W - 30000, Y = (y + 1) * W - 60000;   // 타일 왼쪽 위(5181)
       const k = z >= 12 ? 8 : z >= 10 ? 4 : z >= 8 ? 2 : 1;   // 넓은 범위는 좌표계 휨이 커서 원본 타일을 k×k 로 나눠 옮김(안 나누면 흰 틈)
       const L = src.level(res);
-      const R = _warpRange(src, [[X, Y], [X + W, Y], [X, Y - W], [X + W, Y - W]].map(_tm5181.inv), L);
-      const px = (c, r) => { const q = _tm5181.fwd(src.corner(L, c, r)); return [(q[0] - X) / W * n, (Y - q[1]) / W * n]; };
-      for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) {
-        _warpImg(src.url(L, c, r), e => {
-          if (e.st !== 1) return;
-          const w = e.img.naturalWidth || 256, q = w / k;
-          for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) {
-            const a = px(c + u / k, r + v / k), b = px(c + (u + 1) / k, r + v / k), d = px(c + u / k, r + (v + 1) / k);
-            g.setTransform((b[0] - a[0]) / q, (b[1] - a[1]) / q, (d[0] - a[0]) / q, (d[1] - a[1]) / q, a[0], a[1]);
-            const sw = Math.min(q + 1, w - u * q), sh = Math.min(q + 1, w - v * q);   // 옆 조각과 살짝 겹쳐 이음매 줄이 안 보이게
-            g.drawImage(e.img, u * q, v * q, sw, sh, 0, 0, sw === q ? q * 1.002 : sw, sh === q ? q * 1.002 : sh);
-          }
-        });
-      }
+      const box = [[X, Y], [X + W, Y], [X, Y - W], [X + W, Y - W]].map(_tm5181.inv);
+      const draw = (L, img, c, r) => {
+        const px = (c, r) => { const q = _tm5181.fwd(src.corner(L, c, r)); return [(q[0] - X) / W * n, (Y - q[1]) / W * n]; };
+        const w = img.naturalWidth || 256, q = w / k;
+        for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) {
+          const a = px(c + u / k, r + v / k), b = px(c + (u + 1) / k, r + v / k), d = px(c + u / k, r + (v + 1) / k);
+          g.setTransform((b[0] - a[0]) / q, (b[1] - a[1]) / q, (d[0] - a[0]) / q, (d[1] - a[1]) / q, a[0], a[1]);
+          const sw = Math.min(q + 1, w - u * q), sh = Math.min(q + 1, w - v * q);   // 옆 조각과 살짝 겹쳐 이음매 줄이 안 보이게
+          g.drawImage(img, u * q, v * q, sw, sh, 0, 0, sw === q ? q * 1.002 : sw, sh === q ? q * 1.002 : sh);
+        }
+      };
+      const each = (L, f) => { const R = _warpRange(src, box, L); for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) f(c, r); };
+      // 확대·축소 직후 빈 화면이 안 보이게: 이미 받아 둔 같은 영상의 다른 레벨을 먼저 늘려/줄여 그려 두고, 제 레벨이 오면 덮는다(글자 층은 겹쳐 보여서 안 함)
+      if (!src.label) [L - 4, L - 3, L - 2, L - 1, L + 2, L + 1].forEach(l => {
+        if (l >= 0) each(l, (c, r) => { const e = _warpImgs.get(src.url(l, c, r)); if (e && e.st === 1) draw(l, e.img, c, r); });
+      });
+      each(L, (c, r) => _warpImg(src.url(L, c, r), e => { if (e.st === 1) draw(L, e.img, c, r); }));
       return cv;
     } });
 }

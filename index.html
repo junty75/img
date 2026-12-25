@@ -203,6 +203,23 @@
       background: white; cursor: pointer; text-align: center;
     }
 
+    #mapTypeBox select.on { background: #fb8c00; color: #fff; font-weight: 700; }   /* 촬영연도를 고른 상태 */
+    #mapTypeBox option, #mapTypeBox optgroup { background: #fff; color: #222; font-weight: 400; }
+    #airYearMsg{display:none;position:absolute;bottom:96px;left:50%;transform:translateX(-50%);z-index:1002;
+      padding:7px 14px;border-radius:14px;font-size:12px;font-weight:600;white-space:nowrap;
+      box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:none;max-width:calc(100vw - 32px);}
+    #airYearMsg.none   {background:rgba(198,40,40,.92);color:#fff;}
+    #airYearMsg.partial{background:rgba(230,145,0,.92);color:#fff;}
+
+    /* ── 나침반/회전잠금 버튼 ── */
+    #compassBtn{position:absolute;z-index:1000;bottom:32px;left:16px;padding:0;transition:background 0.2s;}
+    #compassBtn.locked{background:#fff3e0;box-shadow:0 2px 8px rgba(255,152,0,0.5);}
+    #compassNeedle{display:block;}
+    /* 지도를 돌린 동안 팝업·거리 글자는 바로 세운다 (기준점 = 마커 자리) */
+    #map.kkrot div:has(> div > [data-iw]) { rotate: calc(var(--kkrot) * -1); transform-origin: 50% calc(100% + 18px); }
+    #map.kkrot .meas-lbl { rotate: calc(var(--kkrot) * -1); transform-origin: 50% 160%; }
+    #map.kkrot .distance-overlay { rotate: calc(var(--kkrot) * -1); transform-origin: 0 180%; }
+
     /* ── 선 스타일 피커 (색상/굵기) ── */
     #stylePicker {
       display: none; position: fixed; inset: 0;
@@ -416,13 +433,31 @@
 <!-- 지도종류 선택 -->
 <div id="mapTypeBox">
   <select id="mapTypeSelect" onchange="changeMapType(this.value)" title="지도 종류">
-    <option value="HYBRID" selected>위성+지도</option>
-    <option value="SKYVIEW">위성사진</option>
-    <option value="ROADMAP">일반지도</option>
-    <option value="TERRAIN">🏔️ 지형도</option>
-    <option value="USE_DISTRICT">🗺️ 지적도</option>
+    <optgroup label="카카오">
+      <option value="HYBRID" selected>위성+지도</option>
+      <option value="SKYVIEW">위성사진</option>
+      <option value="ROADMAP">일반지도</option>
+      <option value="TERRAIN">🏔️ 지형도</option>
+      <option value="USE_DISTRICT">🗺️ 지적도</option>
+    </optgroup>
+    <optgroup label="브이월드">
+      <option value="VW_HYBRID">브이월드 위성+지도</option>
+      <option value="VW_SAT">브이월드 위성사진</option>
+    </optgroup>
+    <optgroup label="촬영연도 (항공사진)" id="airYearGroup"></optgroup>
   </select>
 </div>
+<div id="airYearMsg"></div>
+
+<!-- 나침반 / 회전 잠금 버튼 -->
+<button class="btn" id="compassBtn" title="북방향으로 맞추기 / 길게 누르면 회전 잠금">
+  <svg id="compassNeedle" viewBox="0 0 24 24" width="26" height="26" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 3 L10 12 L12 10.5 L14 12 Z" fill="#e53935"/>
+    <path d="M12 21 L10 12 L12 13.5 L14 12 Z" fill="#aaa"/>
+    <circle cx="12" cy="12" r="2" fill="#555"/>
+    <text x="12" y="6.2" text-anchor="middle" dominant-baseline="middle" font-size="4.5" font-weight="bold" fill="#e53935" font-family="sans-serif">N</text>
+  </svg>
+</button>
 <input type="file" id="fileInput" accept=".kmz,.zip,.kml,.htm,.html,image/jpeg,image/png,.jpg,.jpeg,.png" multiple>
 
 <!-- 마커 조준원 -->
@@ -1015,6 +1050,7 @@ let drawUndo = [];   // 선그리기 되돌리기 스택: {type:'point'} = 탭 �
 let moveLine = null, distanceOverlay = null;
 let geocoder = null;
 let cssScale = 1; // CSS scale 전역 (레벨1 이후 확대용)
+let _mapRot = 0;  // 지도 회전각(도, 시계방향 +) — 나침반 절 참고
 let lastClientX = 0, lastClientY = 0; // 마지막 터치/클릭 화면 좌표
 
 // 네이티브 이벤트로 마지막 좌표 저장 (카카오 이벤트에는 clientX 없음)
@@ -1032,21 +1068,22 @@ document.addEventListener('mousemove', e => {
 // CSS scale 확대 시 클릭 좌표 보정 → 위경도 변환
 // transformOrigin이 중심(50% 50%)이므로 화면 중심 기준 오프셋을 cssScale로 나눠 역산
 function getScaledLatLng(clientX, clientY) {
-  const mapEl = document.getElementById('map');
-  const mapW = mapEl.offsetWidth;
-  const mapH = mapEl.offsetHeight;
-  const screenCenterX = mapW / 2;
-  const screenCenterY = mapH / 2;
-  // scale 전 실제 지도 내 픽셀 좌표로 역산
-  const px = screenCenterX + (clientX - screenCenterX) / cssScale;
-  const py = screenCenterY + (clientY - screenCenterY) / cssScale;
-  const proj = map.getProjection();
-  const centerPx = proj.pointFromCoords(map.getCenter());
-  return proj.coordsFromPoint(new kakao.maps.Point(
-    centerPx.x - mapW / 2 + px,
-    centerPx.y - mapH / 2 + py
-  ));
+  const l = _localOffset(clientX, clientY);
+  return _llMoved(map.getCenter(), l[0], l[1]);
 }
+// 어떤 위치에서 화면 픽셀(오른쪽·아래 +)만큼 옮긴 위치. 카카오 pointFromCoords 는 정수로 잘라 1~3px 밀려서 직접 계산(EPSG:5181, 레벨 L = 2^(L-3) m/px)
+function _llMoved(ll, dx, dy) {
+  const res = Math.pow(2, map.getLevel() - 3), q = _tm5181.fwd([ll.getLng(), ll.getLat()]), g = _tm5181.inv([q[0] + dx * res, q[1] - dy * res]);
+  return new kakao.maps.LatLng(g[1], g[0]);
+}
+// 화면 좌표 → 지도 중심에서 떨어진 '안 돌린' 픽셀 (CSS 확대·회전을 되돌림)
+function _localOffset(clientX, clientY) {
+  const r = document.getElementById('map').getBoundingClientRect(), a = _mapRot * Math.PI / 180;
+  const dx = (clientX - r.left - r.width / 2) / cssScale, dy = (clientY - r.top - r.height / 2) / cssScale;
+  return [dx * Math.cos(a) + dy * Math.sin(a), -dx * Math.sin(a) + dy * Math.cos(a)];
+}
+// 카카오가 준 좌표(e.latLng)를 그대로 못 쓰는 상태인가 — CSS 확대 중이거나 지도를 돌렸을 때
+function _needXf() { return cssScale > 1 || _mapRot !== 0; }
 
 // ─── 지도 초기화 ──────────────────────────────────────
 function initMap(center, level) {
@@ -1085,6 +1122,8 @@ function initMap(center, level) {
   }, { passive: true });
 
   geocoder = new kakao.maps.services.Geocoder();
+  _initCompass();
+  _initAirYears();
 
   // 더블탭/더블클릭으로 선 삭제 (줌 대신)
   let lastTapTime = 0, lastTapPolyline = null;
@@ -1092,12 +1131,12 @@ function initMap(center, level) {
   kakao.maps.event.addListener(map, 'click', (e) => {
     if (suppressMapClick) { suppressMapClick = false; return; }
     if (window._measuring) {   // 거리·면적 재기 (gdrive.js)
-      const ll = cssScale > 1 ? getScaledLatLng(lastClientX, lastClientY) : e.latLng;
+      const ll = _needXf() ? getScaledLatLng(lastClientX, lastClientY) : e.latLng;
       if (ll && window.measureTap(ll.getLat(), ll.getLng())) return;
     }
     if (drawingMode) {
       // scale 1이면 그대로, scale 확대 중이면 저장된 네이티브 좌표로 보정
-      const latLng = cssScale > 1 ? getScaledLatLng(lastClientX, lastClientY) : e.latLng;
+      const latLng = _needXf() ? getScaledLatLng(lastClientX, lastClientY) : e.latLng;
       currentPath.push(latLng);
       currentPolyline.setPath(currentPath);
       drawUndo.push({ type: 'point' });
@@ -1106,7 +1145,8 @@ function initMap(center, level) {
     }
     markers.forEach(m => m.iw.close());
     // 클릭 지점 주소 업데이트
-    scheduleAddrUpdate(e.latLng.getLat(), e.latLng.getLng());
+    const _cl = _needXf() ? getScaledLatLng(lastClientX, lastClientY) : e.latLng;
+    scheduleAddrUpdate(_cl.getLat(), _cl.getLng());
   });
 
   // 거리 오버레이 업데이트 함수 (PC mousemove + 모바일 공용)
@@ -1156,7 +1196,7 @@ function initMap(center, level) {
   
   kakao.maps.event.addListener(map, 'mousemove', (e) => {
     if (!drawingMode || currentPath.length === 0) return;
-    const latLng = cssScale > 1 ? getScaledLatLng(lastClientX, lastClientY) : e.latLng;
+    const latLng = _needXf() ? getScaledLatLng(lastClientX, lastClientY) : e.latLng;
     updateDistanceOverlay(latLng, true);
   });
   // 지도 빈 곳 길게 누르기 → 메뉴(마커·문자·거리·면적·공유, gdrive.js openPressMenu)
@@ -1329,7 +1369,7 @@ function initMap(center, level) {
     if (Math.abs(t.clientX - startX) > 8 || Math.abs(t.clientY - startY) > 8) {
       clearTimeout(mapLongPressTimer);
       if (drawingMode && currentPath.length > 0) {
-        const latLng = cssScale > 1 ? getScaledLatLng(t.clientX, t.clientY) : e.latLng;
+        const latLng = _needXf() ? getScaledLatLng(t.clientX, t.clientY) : e.latLng;
         updateDistanceOverlay(latLng, true);
       }
     }
@@ -2302,6 +2342,7 @@ function openShareLocation(lat, lng) {
 function refreshMapLayout() {
   try {
     if (typeof map === 'undefined' || !map) return;
+    if (_mapRot) { _rotLayout(true); return; }   // 돌린 상태면 넓힌 크기도 다시 계산
     const c = map.getCenter();
     map.relayout();
     map.setCenter(c);
@@ -2823,21 +2864,275 @@ function compressImage(imgSrc) {
 let _lastBaseType = 'HYBRID';
 let _terrainOn = false, _cadastralOn = false;
 
+let _imgSrc = '';        // 겹쳐 깐 영상: '' | 'VW' | 연도('2022')
+let _labelOn = true;     // 지명·도로 글자를 같이 볼지 (위성+지도 = 켬, 위성사진 = 끔 — 촬영연도는 직전 선택을 따름)
 function changeMapType(value) {
-  if (_terrainOn)   { map.removeOverlayMapTypeId(kakao.maps.MapTypeId.TERRAIN);      _terrainOn  = false; }
-  if (_cadastralOn) { map.removeOverlayMapTypeId(kakao.maps.MapTypeId.USE_DISTRICT); _cadastralOn = false; }
-  if (value === 'TERRAIN') {
-    map.setMapTypeId(kakao.maps.MapTypeId[_lastBaseType]);
-    map.addOverlayMapTypeId(kakao.maps.MapTypeId.TERRAIN);
+  const T = kakao.maps.MapTypeId;
+  if (_terrainOn)   { map.removeOverlayMapTypeId(T.TERRAIN);      _terrainOn  = false; }
+  if (_cadastralOn) { map.removeOverlayMapTypeId(T.USE_DISTRICT); _cadastralOn = false; }
+  if (_imgSrc) { map.removeOverlayMapTypeId(T.OVERLAY); _imgSrc = ''; }
+  const year = (/^AIR_(\d{4})$/.exec(value) || [])[1] || '';
+  document.getElementById('mapTypeSelect').classList.toggle('on', !!year);
+  _airMsgShow('', null);
+  if (year || value === 'VW_HYBRID' || value === 'VW_SAT') {
+    if (!year) _labelOn = value === 'VW_HYBRID';
+    _imgSrc = year || 'VW';
+    const n = 'JTY' + _imgSrc;
+    if (!T[n]) kakao.maps.Tileset.add(n, _warpTileset(year ? _airSource(year) : _VW_SOURCE));
+    map.setMapTypeId(T[n]);                              // 바탕 자체를 바꿔 카카오 위성은 받지 않게
+    if (_labelOn) map.addOverlayMapTypeId(T.OVERLAY);    // 지명·도로는 카카오 것
+    if (year) _airCheck(600);
+  } else if (value === 'TERRAIN') {
+    map.setMapTypeId(T[_lastBaseType]);
+    map.addOverlayMapTypeId(T.TERRAIN);
     _terrainOn = true;
   } else if (value === 'USE_DISTRICT') {
-    map.setMapTypeId(kakao.maps.MapTypeId[_lastBaseType]);
-    map.addOverlayMapTypeId(kakao.maps.MapTypeId.USE_DISTRICT);
+    map.setMapTypeId(T[_lastBaseType]);
+    map.addOverlayMapTypeId(T.USE_DISTRICT);
     _cadastralOn = true;
   } else {
     _lastBaseType = value;
-    map.setMapTypeId(kakao.maps.MapTypeId[value]);
+    _labelOn = value !== 'SKYVIEW';
+    map.setMapTypeId(T[value]);
   }
+}
+
+// ─── 브이월드 위성 · 촬영연도 영상을 카카오 지도에 (2026-12-25) ───────────────
+//  카카오 타일 = EPSG:5181(왼쪽 아래 -30000,-60000 / 레벨 z = 2^(z-3) m/px). 브이월드 = 웹메르카토르, 항공사진 = EPSG:5179 라
+//  좌표계가 달라, 카카오 타일마다 캔버스에 원본 타일들을 옮겨 그린다(원본 타일 한 장 = 아핀 변환 하나).
+//  원본 레벨은 화면 해상도에 가장 가까운 것(기기 배율은 안 곱함 — 브이월드 판과 같은 선명도, 데이터 절약).
+//  타일 주소는 브이월드 판과 같은 모양이라 sw.js 저장·지도 파일(.mbtiles)도 그대로 쓰인다.
+const _tm5181 = _tmProj(1, 127, 200000, 500000), _tm5179 = _tmProj(0.9996, 127.5, 1000000, 2000000);
+const _nearLevel = (lo, hi, res, resOf) => {
+  let b = lo;
+  for (let i = lo; i <= hi; i++) if (Math.abs(Math.log(resOf(i) / res)) < Math.abs(Math.log(resOf(b) / res))) b = i;
+  return b;
+};
+//  source = { bg, level(해상도), tileOf([경도,위도], L) → 소수 [열,행], corner(L,열,행) → [경도,위도], url(L,열,행) }
+const _VW_SOURCE = {
+  bg: '#e8e8e8',
+  level: res => _nearLevel(6, 19, res, z => 156543.034 * Math.cos(36.3 * Math.PI / 180) / Math.pow(2, z)),
+  tileOf: (p, z) => { const n = Math.pow(2, z), f = p[1] * Math.PI / 180;
+    return [(p[0] + 180) / 360 * n, (1 - Math.log(Math.tan(f) + 1 / Math.cos(f)) / Math.PI) / 2 * n]; },
+  corner: (z, c, r) => { const n = Math.pow(2, z); return [c / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * r / n))) * 180 / Math.PI]; },
+  url: (z, c, r) => 'https://cdn.vworld.kr/2d/Satellite/service/' + z + '/' + c + '/' + r + '.jpeg'
+};
+function _airSource(year) {
+  return {
+    bg: '#20242b',   // 그 해 촬영본이 없는 곳 = 어두운 빈 화면 (브이월드 판 가림판과 같은 색)
+    level: res => _nearLevel(0, ngiiAirMaxLevel(year), res, i => NGII_AIR_RES[i]),
+    tileOf: (p, L) => { const q = _tm5179.fwd(p), s = NGII_AIR_RES[L] * 256; return [(q[0] - NGII_AIR_ORIG[0]) / s, (NGII_AIR_ORIG[1] - q[1]) / s]; },
+    corner: (L, c, r) => { const s = NGII_AIR_RES[L] * 256; return _tm5179.inv([NGII_AIR_ORIG[0] + c * s, NGII_AIR_ORIG[1] - r * s]); },
+    url: (L, c, r) => NGII_AIR_URL + '?layer=mapprime%3Aair_' + year + '&style=&tilematrixset=NGIS_AIR&Service=WMTS&Request=GetTile&Version=1.0.0'
+      + '&Format=image%2Fjpeg&TileMatrix=' + L + '&TileCol=' + c + '&TileRow=' + r
+  };
+}
+const _warpImgs = new Map();   // 주소 → { st: 0 받는 중 | 1 됨 | 2 없음, img, wait:[] } (최근 300장)
+function _warpImg(url, cb) {
+  let e = _warpImgs.get(url);
+  if (e) { _warpImgs.delete(url); _warpImgs.set(url, e); }
+  else {
+    e = { st: 0, img: new Image(), wait: [] };
+    _warpImgs.set(url, e);
+    const done = st => {
+      e.st = st; e.wait.splice(0).forEach(f => f(e));
+      if (st === 2 && !/ngii/.test(url)) _warpImgs.delete(url);   // 신호가 끊겨 못 받은 것 — 다음에 다시
+      if (_imgSrc && _imgSrc !== 'VW') _airCheck();
+    };
+    e.img.onload = () => done(1);
+    e.img.onerror = () => done(2);
+    e.img.src = url;
+    for (const [k, v] of _warpImgs) { if (_warpImgs.size <= 300) break; if (v.st) _warpImgs.delete(k); }
+  }
+  if (e.st) cb(e); else e.wait.push(cb);
+}
+function _warpRange(src, lls, L) {   // 경위도 점들을 덮는 원본 타일 범위
+  const t = lls.map(p => src.tileOf(p, L)), xs = t.map(p => p[0]), ys = t.map(p => p[1]);
+  return { c0: Math.floor(Math.min(...xs)), c1: Math.floor(Math.max(...xs)), r0: Math.floor(Math.min(...ys)), r1: Math.floor(Math.max(...ys)) };
+}
+function _warpTileset(src) {
+  return new kakao.maps.Tileset({ width: 256, height: 256, minZoom: 0, maxZoom: 14,
+    getTile: function (x, y, z) {
+      const res = Math.pow(2, z - 3), n = Math.round(256 * Math.min(2, Math.max(1, window.devicePixelRatio || 1)));
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = n;
+      cv.style.cssText = 'width:256px;height:256px;display:block;background:' + src.bg + ';';
+      const g = cv.getContext('2d'), W = 256 * res, X = x * W - 30000, Y = (y + 1) * W - 60000;   // 타일 왼쪽 위(5181)
+      const k = z >= 12 ? 8 : z >= 10 ? 4 : z >= 8 ? 2 : 1;   // 넓은 범위는 좌표계 휨이 커서 원본 타일을 k×k 로 나눠 옮김(안 나누면 흰 틈)
+      const L = src.level(res);
+      const R = _warpRange(src, [[X, Y], [X + W, Y], [X, Y - W], [X + W, Y - W]].map(_tm5181.inv), L);
+      const px = (c, r) => { const q = _tm5181.fwd(src.corner(L, c, r)); return [(q[0] - X) / W * n, (Y - q[1]) / W * n]; };
+      for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) {
+        _warpImg(src.url(L, c, r), e => {
+          if (e.st !== 1) return;
+          const w = e.img.naturalWidth || 256, q = w / k;
+          for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) {
+            const a = px(c + u / k, r + v / k), b = px(c + (u + 1) / k, r + v / k), d = px(c + u / k, r + (v + 1) / k);
+            g.setTransform((b[0] - a[0]) / q, (b[1] - a[1]) / q, (d[0] - a[0]) / q, (d[1] - a[1]) / q, a[0], a[1]);
+            const sw = Math.min(q + 1, w - u * q), sh = Math.min(q + 1, w - v * q);   // 옆 조각과 살짝 겹쳐 이음매 줄이 안 보이게
+            g.drawImage(e.img, u * q, v * q, sw, sh, 0, 0, sw === q ? q * 1.002 : sw, sh === q ? q * 1.002 : sh);
+          }
+        });
+      }
+      return cv;
+    } });
+}
+// 지금 화면에 걸친 항공사진 타일 중 있는 것·없는 것 → 안내 문구
+let _airMsgTimer = null;
+function _airCheck(delay) {
+  clearTimeout(_airMsgTimer);
+  _airMsgTimer = setTimeout(() => {
+    const y = _imgSrc;
+    if (!y || y === 'VW') { _airMsgShow('', null); return; }
+    const b = map.getBounds(), s = b.getSouthWest(), n = b.getNorthEast(), src = _airSource(y);
+    const L = src.level(Math.pow(2, map.getLevel() - 3)), c = { ok: 0, bad: 0, pend: 0 };
+    const R = _warpRange(src, [[s.getLng(), s.getLat()], [n.getLng(), s.getLat()], [s.getLng(), n.getLat()], [n.getLng(), n.getLat()]], L);
+    for (let r = R.r0; r <= R.r1; r++) for (let k = R.c0; k <= R.c1; k++) {
+      const e = _warpImgs.get(src.url(L, k, r));
+      if (e) c[['pend', 'ok', 'bad'][e.st]]++;
+    }
+    if (c.pend) { _airCheck(400); return; }
+    _airMsgShow(y, c);
+  }, delay == null ? 250 : delay);
+}
+function _initAirYears() {   // 지도 종류 목록의 '촬영연도' 묶음 채우기
+  _airYearList().then(ys => {
+    const g = document.getElementById('airYearGroup');
+    ys.forEach(y => { const o = document.createElement('option'); o.value = 'AIR_' + y; o.textContent = y + '년'; g.appendChild(o); });
+  });
+  kakao.maps.event.addListener(map, 'idle', () => { if (_imgSrc && _imgSrc !== 'VW') _airCheck(); });
+}
+
+// ─── 나침반 / 지도 돌리기 (2026-12-25, 브이월드 판과 같은 2단계) ─────────────────
+//  기본 = 북방향 고정(주황 단추, 카카오 기본 조작 그대로). 누르면 해제 → 두 손가락으로 돌리기, 다시 누르면 북쪽으로 되돌리고 고정.
+//  카카오 SDK 에는 회전이 없다 → 지도 안쪽 판(#map 의 첫 자식)을 CSS 로 돌리고, 해제 중에는 카카오의 끌기·핀치를 끄고
+//  (돌린 방향을 몰라 엉뚱하게 움직임) 여기서 직접 처리한다. 좌표는 getScaledLatLng 이 회전까지 되돌린다.
+//  돌린 동안은 모서리가 비지 않게 #map 을 화면 대각선 크기 정사각형으로 넓힌다(중심은 같음).
+let _northLock = true, _userDrag = true, _rotWide = false;
+const _rotPane = () => document.getElementById('map').firstElementChild;
+function _rotXf(rot, scale, tx, ty) {
+  const el = document.getElementById('map'), p = _rotPane();
+  p.style.transformOrigin = '50% 50%';
+  p.style.transform = (rot || scale || tx || ty) ? `translate(${tx || 0}px,${ty || 0}px) rotate(${rot}deg) scale(${scale || 1})` : '';
+  el.classList.toggle('kkrot', !!rot);
+  el.style.setProperty('--kkrot', rot + 'deg');
+  document.getElementById('compassNeedle').style.transform = `rotate(${rot}deg)`;
+}
+function _rotLayout(wide) {
+  const el = document.getElementById('map'), w = el.parentElement.clientWidth, h = el.parentElement.clientHeight, c = map.getCenter();
+  const D = wide ? Math.ceil(Math.hypot(w, h)) : 0, credit = _rotPane().nextElementSibling;
+  _rotWide = !!wide;
+  el.style.width = D ? D + 'px' : ''; el.style.height = D ? D + 'px' : '';
+  el.style.left = D ? (w - D) / 2 + 'px' : ''; el.style.top = D ? (h - D) / 2 + 'px' : '';
+  if (credit) { credit.style.left = D ? (D - w) / 2 + 'px' : '0px'; credit.style.bottom = D ? (D - h) / 2 + 'px' : '0px'; }   // 카카오 표시는 화면 안에
+  map.relayout();
+  map.setCenter(c);
+}
+function _putLLAt(ll, clientX, clientY) {   // ll 이 화면의 그 자리에 오도록 중심을 옮김
+  const l = _localOffset(clientX, clientY);
+  map.setCenter(_llMoved(ll, -l[0], -l[1]));
+}
+function setNorthLock(on) {
+  const btn = document.getElementById('compassBtn'), el = document.getElementById('map');
+  _northLock = !!on;
+  btn.classList.toggle('locked', _northLock);
+  btn.title = on ? '북방향 고정 중 (누르면 해제 — 회전 가능)' : '회전 가능 (누르면 북방향 고정)';
+  el.style.touchAction = on ? '' : 'none';
+  if (on) { _mapRot = 0; _rotXf(0); if (_rotWide) _rotLayout(false); }
+  map.setZoomable(_northLock);
+  map.setDraggable(_userDrag);
+}
+function _initCompass() {
+  const el = document.getElementById('map');
+  const setDrag = map.setDraggable.bind(map);
+  map.setDraggable = v => { _userDrag = !!v; setDrag(_userDrag && _northLock); };   // 다른 기능이 부르는 끌기 잠금은 그대로 존중
+  const fit = map.setBounds.bind(map);
+  map.setBounds = function (b, t, r, bt, l) {   // 넓힌 만큼 여백을 더 줘 화면 안에 다 들어오게
+    if (!_rotWide) return fit.apply(null, arguments);
+    const p = (el.offsetWidth - Math.min(el.parentElement.clientWidth, el.parentElement.clientHeight)) / 2;
+    return fit(b, (t == null ? 32 : t) + p, (r == null ? 32 : r) + p, (bt == null ? 32 : bt) + p, (l == null ? 32 : l) + p);
+  };
+  document.getElementById('compassBtn').onclick = () => {
+    setNorthLock(!_northLock);
+    showToastMsg(_northLock ? '북쪽을 위로 고정했습니다' : '두 손가락으로 지도를 돌릴 수 있습니다');
+  };
+  setNorthLock(true);
+
+  const pts = new Map();
+  let pan = null, g = null, raf = 0;
+  const two = () => { const [a, b] = [...pts.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, a: Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  const norm = d => ((d + 540) % 360 + 360) % 360 - 180;
+  const flushPan = () => { raf = 0; if (pan && pan.on) _putLLAt(pan.ll, pan.x, pan.y); };   // 잡은 땅이 손가락 밑에 오게(조금씩 더하면 반올림 오차가 쌓인다)
+  const endPan = () => { if (raf) { cancelAnimationFrame(raf); flushPan(); } if (pan && pan.on) kakao.maps.event.trigger(map, 'dragend'); pan = null; };
+  const startPinch = () => {
+    endPan();
+    if (window.cancelMapPress) cancelMapPress();
+    const t = two(), r = el.getBoundingClientRect();
+    g = { t0: t, a0: t.a, rot: _mapRot, turn: false, s: 1, last: t, f: getScaledLatLng(t.x, t.y), v: _localOffset(t.x, t.y), cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    pts.forEach((p, id) => { try { el.setPointerCapture(id); } catch (e) {} });
+  };
+  const movePinch = () => {
+    const t = g.last = two(), da = norm(t.a - g.a0);
+    if (!g.turn && Math.abs(da) > 12) { g.turn = true; g.a0 += da > 0 ? 12 : -12; if (!_rotWide) _rotLayout(true); }   // 확대만 하려는데 돌아가지 않게
+    g.s = Math.max(0.2, Math.min(5, t.d / g.t0.d));
+    const rot = g.turn ? norm(g.rot + norm(t.a - g.a0)) : g.rot, a = rot * Math.PI / 180;
+    g.now = rot;
+    _rotXf(rot, g.s, (t.x - g.cx) / cssScale - g.s * (g.v[0] * Math.cos(a) - g.v[1] * Math.sin(a)),
+                     (t.y - g.cy) / cssScale - g.s * (g.v[0] * Math.sin(a) + g.v[1] * Math.cos(a)));
+  };
+  const endPinch = () => {
+    const q = g; g = null;
+    if (q.now === undefined) return;   // 안 움직임
+    const k = Math.log2(q.s), step = Math.sign(k) * Math.floor(Math.abs(k) + 0.6), lv = map.getLevel();
+    _mapRot = Math.abs(q.now) < 3 ? 0 : q.now;   // 북쪽에 거의 맞으면 딱 맞춤
+    _rotXf(_mapRot);
+    if (step) map.setLevel(Math.max(0, Math.min(14, lv - step)));
+    if (!_mapRot && _rotWide) _rotLayout(false);
+    _putLLAt(q.f, q.last.x, q.last.y);
+  };
+  el.addEventListener('pointerdown', e => {
+    if (_northLock || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.target.closest && e.target.closest('[data-iw]')) return;
+    if (e.isPrimary) pts.clear();   // 놓친 떼기가 남아 있으면 버림
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) pan = { x: e.clientX, y: e.clientY, ll: getScaledLatLng(e.clientX, e.clientY), on: false };
+    else if (pts.size === 2 && !g && _userDrag) startPinch();
+  }, true);
+  el.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    if (g) { p.x = e.clientX; p.y = e.clientY; if (pts.size === 2) movePinch(); return; }
+    if (!pan || !_userDrag) { p.x = e.clientX; p.y = e.clientY; return; }
+    if (!pan.on) {
+      if (Math.hypot(e.clientX - pan.x, e.clientY - pan.y) < 8) return;
+      pan.on = true;
+      if (window.cancelMapPress) cancelMapPress();
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      kakao.maps.event.trigger(map, 'dragstart');   // 따라가기 해제 등
+    }
+    p.x = e.clientX; p.y = e.clientY;
+    pan.x = e.clientX; pan.y = e.clientY;
+    if (!raf) raf = requestAnimationFrame(flushPan);
+  }, true);
+  const up = e => {
+    if (!pts.delete(e.pointerId)) return;
+    if (g && pts.size < 2) {
+      endPinch();
+      const r = [...pts.values()][0];
+      if (r) pan = { x: r.x, y: r.y, ll: getScaledLatLng(r.x, r.y), on: true };
+    } else if (!pts.size) endPan();
+  };
+  el.addEventListener('pointerup', up, true);
+  el.addEventListener('pointercancel', up, true);
+  let wheelT = 0;
+  el.addEventListener('wheel', e => {   // (PC) 해제 중 휠 확대
+    if (_northLock || Date.now() - wheelT < 150) return;
+    wheelT = Date.now();
+    const ll = getScaledLatLng(e.clientX, e.clientY);
+    map.setLevel(Math.max(0, Math.min(14, map.getLevel() + (e.deltaY < 0 ? -1 : 1))));
+    _putLLAt(ll, e.clientX, e.clientY);
+  }, { passive: true });
 }
 
 // 앱을 다시 열 때의 자동 복원은 '조용히' — 어두운 로딩 창을 바로 띄우지 않는다(지도를 다시 불러오는 것처럼 보였다).

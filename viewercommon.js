@@ -589,3 +589,86 @@ async function loadHTM(file) {
   } catch (err) { hideLoading(); alert('HTM 오류: ' + err.message); return; }
   return _loadHtmData(D);
 }
+
+// ─── 촬영연도 — 연도별 항공사진 공통 (국토지리정보원, 2026-12-25 브이월드 판에서 옮김) ───
+//  그리는 방법만 판마다 다르다: 브이월드 = OpenLayers WMTS 층, 카카오 = Tileset 덧층(캔버스 재투영)
+const NGII_AIR_URL  = 'https://map.ngii.go.kr/airmapprime/map/wmts';
+// NGIS_AIR 매트릭스셋 해상도(m/px) — 국토정보맵 wmts_ngiiMap 스크립트와 동일
+const NGII_AIR_RES  = [66846.72,33423.36,16711.68,8355.84,4177.92,2088.96,1044.48,522.24,
+                       261.12,130.56,65.28,32.64,16.32,8.16,4.08,2.04,1.02,0.51,0.255,0.1275,0.06375];
+const NGII_AIR_ORIG = [-200000, 4000000];
+// 목록 API 가 막히면 쓰는 기본값 (2011년부터 매년 제공)
+const NGII_AIR_YEARS_FALLBACK = [2024,2023,2022,2021,2020,2019,2018,2017,2016,2015,2014,2013,2012,2011];
+/* 연도별로 제공되는 최대 타일 레벨(2026-08-03 전국 실측):
+     2011~2019 -> 17 (0.51 m/px) / 2020~2024 -> 18 (0.255 m/px)
+   이보다 확대해서 요청하면 404 가 떠서 '영상 없음' 으로 잘못 판정됐다.
+   → 타일격자를 해당 레벨까지만 만들어 두면 OpenLayers 가 가장 깊은 레벨을
+     끌어올려(확대해서) 그려준다. 더 확대해도 화면이 비지 않는다.
+   ※ 나중에 19레벨이 생겨도 404 는 안 나므로(덜 선명할 뿐) 안전한 기본값이다. */
+function ngiiAirMaxLevel(year) { return Number(year) >= 2020 ? 18 : 17; }
+
+// 횡메르카토르(GRS80) 정/역투영 급수식 — 5179(국토정보) · 5181(카카오). [경도,위도](도) ↔ [x,y](m)
+function _tmProj(K0, LON0D, X0, Y0) {
+  const A = 6378137, F = 1 / 298.257222101, E2 = F * (2 - F), EP2 = E2 / (1 - E2),
+        LAT0 = 38 * Math.PI / 180, LON0 = LON0D * Math.PI / 180, D2R = Math.PI / 180, R2D = 180 / Math.PI;
+  const M = p => A * ((1 - E2/4 - 3*E2*E2/64 - 5*E2*E2*E2/256) * p
+                    - (3*E2/8 + 3*E2*E2/32 + 45*E2*E2*E2/1024) * Math.sin(2*p)
+                    + (15*E2*E2/256 + 45*E2*E2*E2/1024) * Math.sin(4*p)
+                    - (35*E2*E2*E2/3072) * Math.sin(6*p));
+  const M0 = M(LAT0);
+  function fwd(c) {   // [경도,위도](도) -> [x,y](m)
+    const phi = c[1] * D2R, lam = c[0] * D2R;
+    const s = Math.sin(phi), co = Math.cos(phi), t = Math.tan(phi);
+    const N = A / Math.sqrt(1 - E2 * s * s), T = t * t, C = EP2 * co * co;
+    const a1 = (lam - LON0) * co, a2 = a1*a1, a3 = a2*a1, a4 = a2*a2, a5 = a4*a1, a6 = a4*a2;
+    return [
+      K0 * N * (a1 + (1 - T + C) * a3 / 6
+                + (5 - 18*T + T*T + 72*C - 58*EP2) * a5 / 120) + X0,
+      K0 * (M(phi) - M0 + N * t * (a2 / 2
+                + (5 - T + 9*C + 4*C*C) * a4 / 24
+                + (61 - 58*T + T*T + 600*C - 330*EP2) * a6 / 720)) + Y0
+    ];
+  }
+  function inv(c) {   // [x,y](m) -> [경도,위도](도)
+    const xx = c[0] - X0, yy = c[1] - Y0;
+    const Mv = M0 + yy / K0, se = Math.sqrt(1 - E2), e1 = (1 - se) / (1 + se);
+    const mu = Mv / (A * (1 - E2/4 - 3*E2*E2/64 - 5*E2*E2*E2/256));
+    const p1 = mu + (3*e1/2 - 27*e1*e1*e1/32) * Math.sin(2*mu)
+                  + (21*e1*e1/16 - 55*Math.pow(e1,4)/32) * Math.sin(4*mu)
+                  + (151*e1*e1*e1/96) * Math.sin(6*mu)
+                  + (1097*Math.pow(e1,4)/512) * Math.sin(8*mu);
+    const s = Math.sin(p1), co = Math.cos(p1), t = Math.tan(p1);
+    const C1 = EP2 * co * co, T1 = t * t;
+    const N1 = A / Math.sqrt(1 - E2 * s * s);
+    const R1 = A * (1 - E2) / Math.pow(1 - E2 * s * s, 1.5);
+    const D = xx / (N1 * K0), D2 = D*D, D3 = D2*D, D4 = D2*D2, D5 = D4*D, D6 = D4*D2;
+    const phi = p1 - (N1 * t / R1) * (D2 / 2
+          - (5 + 3*T1 + 10*C1 - 4*C1*C1 - 9*EP2) * D4 / 24
+          + (61 + 90*T1 + 298*C1 + 45*T1*T1 - 252*EP2 - 3*C1*C1) * D6 / 720);
+    const lam = LON0 + (D - (1 + 2*T1 + C1) * D3 / 6
+          + (5 - 2*C1 + 28*T1 - 3*C1*C1 + 8*EP2 + 24*T1*T1) * D5 / 120) / co;
+    return [lam * R2D, phi * R2D];
+  }
+  return { fwd, inv };
+}
+// 화면에 그 해 영상이 없는 곳이 있으면 안내 (c = {ok, bad} 타일 수, null = 숨김)
+function _airMsgShow(year, c) {
+  const el = document.getElementById('airYearMsg');
+  if (!el) return;
+  if (!c || c.bad === 0) { el.style.display = 'none'; return; }
+  if (c.ok === 0) { el.className = 'none';    el.textContent = year + '년 항공사진이 이 지역에는 없습니다'; }
+  else            { el.className = 'partial'; el.textContent = '빈 곳은 ' + year + '년 촬영본이 없는 구역입니다'; }
+  el.style.display = 'block';
+}
+// 연도 목록 (못 받으면 기본 목록) → Promise<[2025, 2024, …]>
+function _airYearList() {
+  return fetch('https://map.ngii.go.kr/openapi/AirPhotoYearList.do', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'TYPE=STORE&API=WMTS&REQUEST=LIST'
+  }).then(r => r.json()).then(j => {
+    const ys = (j && j.SUCCESS && Array.isArray(j.RESULT))
+      ? j.RESULT.map(o => o.year).filter(Boolean).sort((a, b) => b - a) : [];
+    return ys.length ? ys : NGII_AIR_YEARS_FALLBACK;
+  }).catch(() => NGII_AIR_YEARS_FALLBACK);
+}

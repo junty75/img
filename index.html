@@ -196,16 +196,31 @@
 
     /* ── 지도종류 선택 ── */
     /* 오른쪽 버튼 줄이 빗자루까지 296px 를 쓰므로 한 칸 아래(352px) */
-    /* 지도 · 영상 · 촬영연도 리스트박스 3개 */
-    #mapTypeBox { position: absolute; z-index: 1000; top: 352px; right: 11px; width: 58px; display: flex; flex-direction: column; gap: 5px; }
-    #mapTypeBox select {
-      -webkit-appearance: none; appearance: none; width: 100%; height: 30px; padding: 0 1px; border: none; border-radius: 8px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.3); font-size: 11px; color: #222; text-align: center; text-align-last: center; cursor: pointer;
-      background: linear-gradient(135deg, transparent 50%, #888 50%) no-repeat right 4px bottom 4px / 5px 5px, #fff;   /* 오른쪽 아래 작은 세모 = 누르면 펼쳐짐 */
+    /* 「지도」 버튼 하나 → 누르면 왼쪽에 지도·영상·연도 버튼 3개(각각 목록이 펼쳐짐) */
+    #mapTypeBox { position: absolute; z-index: 1000; top: 352px; right: 11px; width: 58px; height: 60px; }
+    #mapMenuBtn, #mapMenu label {
+      display: block; height: 60px; border: none; border-radius: 10px; background: #fff; color: #222;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3); cursor: pointer; text-align: center;
     }
-    #mapTypeBox select.on { background-color: #fb8c00; color: #fff; font-weight: 700; }   /* 촬영연도를 고른 상태 */
-    @media (max-height: 470px) { #mapTypeBox { top: 16px; right: 130px; } }   /* 가로 화면: 아래로 밀려나지 않게 버튼 왼쪽으로 */
-    #mapTypeBox option { background: #fff; color: #222; font-weight: 400; }
+    #mapMenuBtn { width: 100%; padding: 0; font-size: 16px; font-weight: 700; }
+    #mapTypeBox.show #mapMenuBtn { background: #1a73e8; color: #fff; }
+    #mapMenuBtn.on { background: #fb8c00; color: #fff; }   /* 촬영연도를 고른 상태 */
+    #mapMenu { display: none; position: absolute; top: 0; right: 100%; margin-right: 6px; gap: 5px; }
+    #mapTypeBox.show #mapMenu { display: flex; }
+    #mapMenu label { position: relative; width: 78px; }
+    #mapMenu span { position: absolute; top: 9px; left: 0; right: 0; font-size: 11px; color: #777; pointer-events: none; }
+    #mapMenu select {
+      -webkit-appearance: none; appearance: none; width: 100%; height: 100%; padding: 20px 2px 0; border: none; border-radius: 10px;
+      font-size: 14px; font-weight: 700; color: #222; text-align: center; text-align-last: center; cursor: pointer;
+      background: linear-gradient(135deg, transparent 50%, #888 50%) no-repeat right 5px bottom 5px / 6px 6px;   /* 작은 세모 = 누르면 펼쳐짐 */
+    }
+    #mapMenu label:has(select.on) { background: #fb8c00; }
+    #mapMenu label:has(select.on) span, #mapMenu select.on { color: #fff; }
+    #mapMenu option { background: #fff; color: #222; font-weight: 400; }
+    @media (max-height: 470px) {   /* 가로 화면: 아래로 밀려나지 않게 버튼 왼쪽으로, 3개는 그 아래로 */
+      #mapTypeBox { top: 16px; right: 130px; }
+      #mapMenu { top: 66px; right: 0; margin-right: 0; }
+    }
     #airYearMsg{display:none;position:absolute;bottom:96px;left:50%;transform:translateX(-50%);z-index:1002;
       padding:7px 14px;border-radius:14px;font-size:12px;font-weight:600;white-space:nowrap;
       box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:none;max-width:calc(100vw - 32px);}
@@ -433,20 +448,23 @@
 <button class="btn" id="clearBtn" title="전체 삭제 (빗자루)">🧹</button>
 <!-- 지도종류 선택 -->
 <div id="mapTypeBox">
-  <select id="mapProvSelect" onchange="setMapProv(this.value)" title="지도 (카카오 · 브이월드)">
-    <option value="kakao" selected>카카오</option>
-    <option value="vworld">브이월드</option>
-  </select>
-  <select id="mapTypeSelect" onchange="changeMapType(this.value)" title="영상">
-    <option value="SKYVIEW">위성</option>
-    <option value="HYBRID" selected>위성+지도</option>
-    <option value="ROADMAP">지도</option>
-    <option value="TERRAIN">지형도</option>
-    <option value="USE_DISTRICT">지적도</option>
-  </select>
-  <select id="airYear" onchange="chgAirYear(this.value)" title="촬영연도 — 연도별 항공사진 (국토지리정보원)">
-    <option value="" selected>촬영연도</option>
-  </select>
+  <button id="mapMenuBtn" onclick="toggleMapMenu()" title="지도 · 영상 · 촬영연도 고르기">지도</button>
+  <div id="mapMenu">
+    <label><span>지도</span><select id="mapProvSelect" onchange="setMapProv(this.value)" title="지도 (카카오 · 브이월드)">
+      <option value="kakao" selected>카카오</option>
+      <option value="vworld">브이월드</option>
+    </select></label>
+    <label><span>영상</span><select id="mapTypeSelect" onchange="changeMapType(this.value)" title="영상">
+      <option value="SKYVIEW">위성</option>
+      <option value="HYBRID" selected>위성+지도</option>
+      <option value="ROADMAP">지도</option>
+      <option value="TERRAIN">지형도</option>
+      <option value="USE_DISTRICT">지적도</option>
+    </select></label>
+    <label><span>촬영연도</span><select id="airYear" onchange="chgAirYear(this.value)" title="촬영연도 — 연도별 항공사진 (국토지리정보원)">
+      <option value="" selected>현재</option>
+    </select></label>
+  </div>
 </div>
 <div id="airYearMsg"></div>
 
@@ -911,6 +929,7 @@ function _closeTopPopup() {
     ['stylePicker',     () => closeStylePicker()],
     ['polyMenu',        () => hidePolyMenu()],
     ['searchResults',   () => hideSearchResults()],
+    ['mapTypeBox',      () => toggleMapMenu(false)],
   ];
   for (const [id, fn] of closers) {
     const el = document.getElementById(id);
@@ -2862,7 +2881,7 @@ function compressImage(imgSrc) {
   });
 }
 // ─── 지도 종류 변경 (Kakao) ──────────────────────────
-//  리스트박스 3개(지도 · 영상 · 촬영연도)의 값을 모아 _applyBase 한 곳에서 층을 깐다 (PC map_kmz/map.html 과 같은 방식)
+//  「지도」 버튼 안의 목록 3개(지도 · 영상 · 촬영연도)의 값을 모아 _applyBase 한 곳에서 층을 깐다 (PC map_kmz/map.html 과 같은 방식)
 let _mapProv = 'kakao';          // 'kakao' | 'vworld'
 let _lastBaseType = 'HYBRID';    // SKYVIEW 위성 | HYBRID 위성+지도 | ROADMAP 지도
 let _terrainOn = false, _cadastralOn = false;
@@ -2884,6 +2903,10 @@ function _applyBase() {
   if (_cadastralOn) _overs.push('USE_DISTRICT');
   _overs.forEach(n => map.addOverlayMapTypeId(T[n]));
 }
+function toggleMapMenu(on) { document.getElementById('mapTypeBox').classList.toggle('show', on); }
+document.addEventListener('pointerdown', e => {   // 바깥(지도 등)을 누르면 닫는다 — 고르는 동안은 열어 둔다
+  if (!e.target.closest || !e.target.closest('#mapTypeBox')) toggleMapMenu(false);
+}, true);
 function setMapProv(p) { _mapProv = p === 'vworld' ? 'vworld' : 'kakao'; _applyBase(); }
 function changeMapType(value) {   // 지형도·지적도는 직전 영상 위에 겹친다
   _terrainOn = value === 'TERRAIN'; _cadastralOn = value === 'USE_DISTRICT';
@@ -2892,7 +2915,7 @@ function changeMapType(value) {   // 지형도·지적도는 직전 영상 위�
 }
 function chgAirYear(y) {
   _imgSrc = y || '';
-  document.getElementById('airYear').classList.toggle('on', !!_imgSrc);
+  ['airYear', 'mapMenuBtn'].forEach(id => document.getElementById(id).classList.toggle('on', !!_imgSrc));
   _airMsgShow('', null);
   _applyBase();
   if (_imgSrc) _airCheck(600);

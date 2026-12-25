@@ -196,15 +196,16 @@
 
     /* ── 지도종류 선택 ── */
     /* 오른쪽 버튼 줄이 빗자루까지 296px 를 쓰므로 한 칸 아래(352px) */
-    #mapTypeBox { position: absolute; z-index: 1000; top: 352px; right: 16px; }
+    /* 지도 · 영상 · 촬영연도 리스트박스 3개 */
+    #mapTypeBox { position: absolute; z-index: 1000; top: 352px; right: 11px; width: 58px; display: flex; flex-direction: column; gap: 5px; }
     #mapTypeBox select {
-      width: 48px; padding: 5px 1px; border: none; border-radius: 8px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.3); font-size: 11px;
-      background: white; cursor: pointer; text-align: center;
+      -webkit-appearance: none; appearance: none; width: 100%; height: 30px; padding: 0 1px; border: none; border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3); font-size: 11px; color: #222; text-align: center; text-align-last: center; cursor: pointer;
+      background: linear-gradient(135deg, transparent 50%, #888 50%) no-repeat right 4px bottom 4px / 5px 5px, #fff;   /* 오른쪽 아래 작은 세모 = 누르면 펼쳐짐 */
     }
-
-    #mapTypeBox select.on { background: #fb8c00; color: #fff; font-weight: 700; }   /* 촬영연도를 고른 상태 */
-    #mapTypeBox option, #mapTypeBox optgroup { background: #fff; color: #222; font-weight: 400; }
+    #mapTypeBox select.on { background-color: #fb8c00; color: #fff; font-weight: 700; }   /* 촬영연도를 고른 상태 */
+    @media (max-height: 470px) { #mapTypeBox { top: 16px; right: 130px; } }   /* 가로 화면: 아래로 밀려나지 않게 버튼 왼쪽으로 */
+    #mapTypeBox option { background: #fff; color: #222; font-weight: 400; }
     #airYearMsg{display:none;position:absolute;bottom:96px;left:50%;transform:translateX(-50%);z-index:1002;
       padding:7px 14px;border-radius:14px;font-size:12px;font-weight:600;white-space:nowrap;
       box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:none;max-width:calc(100vw - 32px);}
@@ -432,19 +433,19 @@
 <button class="btn" id="clearBtn" title="전체 삭제 (빗자루)">🧹</button>
 <!-- 지도종류 선택 -->
 <div id="mapTypeBox">
-  <select id="mapTypeSelect" onchange="changeMapType(this.value)" title="지도 종류">
-    <optgroup label="카카오">
-      <option value="HYBRID" selected>위성+지도</option>
-      <option value="SKYVIEW">위성사진</option>
-      <option value="ROADMAP">일반지도</option>
-      <option value="TERRAIN">🏔️ 지형도</option>
-      <option value="USE_DISTRICT">🗺️ 지적도</option>
-    </optgroup>
-    <optgroup label="브이월드">
-      <option value="VW_HYBRID">브이월드 위성+지도</option>
-      <option value="VW_SAT">브이월드 위성사진</option>
-    </optgroup>
-    <optgroup label="촬영연도 (항공사진)" id="airYearGroup"></optgroup>
+  <select id="mapProvSelect" onchange="setMapProv(this.value)" title="지도 (카카오 · 브이월드)">
+    <option value="kakao" selected>카카오</option>
+    <option value="vworld">브이월드</option>
+  </select>
+  <select id="mapTypeSelect" onchange="changeMapType(this.value)" title="영상">
+    <option value="SKYVIEW">위성</option>
+    <option value="HYBRID" selected>위성+지도</option>
+    <option value="ROADMAP">지도</option>
+    <option value="TERRAIN">지형도</option>
+    <option value="USE_DISTRICT">지적도</option>
+  </select>
+  <select id="airYear" onchange="chgAirYear(this.value)" title="촬영연도 — 연도별 항공사진 (국토지리정보원)">
+    <option value="" selected>촬영연도</option>
   </select>
 </div>
 <div id="airYearMsg"></div>
@@ -2861,47 +2862,40 @@ function compressImage(imgSrc) {
   });
 }
 // ─── 지도 종류 변경 (Kakao) ──────────────────────────
-let _lastBaseType = 'HYBRID';
+//  리스트박스 3개(지도 · 영상 · 촬영연도)의 값을 모아 _applyBase 한 곳에서 층을 깐다 (PC map_kmz/map.html 과 같은 방식)
+let _mapProv = 'kakao';          // 'kakao' | 'vworld'
+let _lastBaseType = 'HYBRID';    // SKYVIEW 위성 | HYBRID 위성+지도 | ROADMAP 지도
 let _terrainOn = false, _cadastralOn = false;
-
-let _imgSrc = '';        // 겹쳐 깐 영상: '' | 'VW' | 연도('2022')
-let _labelT = '';        // 지금 겹쳐 둔 지명·도로 층
-let _labelVw = false;    // 지명·도로를 브이월드 것으로 (브이월드를 고른 뒤 촬영연도로 가도 유지)
-let _labelOn = true;     // 지명·도로 글자를 같이 볼지 (위성+지도 = 켬, 위성사진 = 끔 — 촬영연도는 직전 선택을 따름)
-function changeMapType(value) {
-  const T = kakao.maps.MapTypeId;
-  if (_terrainOn)   { map.removeOverlayMapTypeId(T.TERRAIN);      _terrainOn  = false; }
-  if (_cadastralOn) { map.removeOverlayMapTypeId(T.USE_DISTRICT); _cadastralOn = false; }
-  if (_labelT) { map.removeOverlayMapTypeId(T[_labelT]); _labelT = ''; }
-  _imgSrc = '';
-  const year = (/^AIR_(\d{4})$/.exec(value) || [])[1] || '';
-  document.getElementById('mapTypeSelect').classList.toggle('on', !!year);
-  _airMsgShow('', null);
-  if (year || value === 'VW_HYBRID' || value === 'VW_SAT') {
-    if (!year) { _labelOn = value === 'VW_HYBRID'; _labelVw = true; }
-    _imgSrc = year || 'VW';
-    const n = 'JTY' + _imgSrc;
-    if (!T[n]) kakao.maps.Tileset.add(n, _warpTileset(year ? _airSource(year) : _vwSource('Satellite')));
-    map.setMapTypeId(T[n]);                              // 바탕 자체를 바꿔 카카오 위성은 받지 않게
-    if (_labelOn) {
-      _labelT = _labelVw ? 'JTYVWLBL' : 'OVERLAY';
-      if (!T[_labelT]) kakao.maps.Tileset.add(_labelT, _warpTileset(_vwSource('Hybrid')));
-      map.addOverlayMapTypeId(T[_labelT]);
-    }
-    if (year) _airCheck(600);
-  } else if (value === 'TERRAIN') {
-    map.setMapTypeId(T[_lastBaseType]);
-    map.addOverlayMapTypeId(T.TERRAIN);
-    _terrainOn = true;
-  } else if (value === 'USE_DISTRICT') {
-    map.setMapTypeId(T[_lastBaseType]);
-    map.addOverlayMapTypeId(T.USE_DISTRICT);
-    _cadastralOn = true;
-  } else {
-    _lastBaseType = value;
-    _labelOn = value !== 'SKYVIEW'; _labelVw = false;
-    map.setMapTypeId(T[value]);
+let _imgSrc = '';                // 촬영연도('2022') | ''
+let _overs = [];                 // 지금 겹쳐 둔 층(지명·도로, 지형, 지적) 이름
+function _warpType(n, mk) { if (!kakao.maps.MapTypeId[n]) kakao.maps.Tileset.add(n, _warpTileset(mk())); return n; }
+function _applyBase() {
+  const T = kakao.maps.MapTypeId, vw = _mapProv === 'vworld', lay = _lastBaseType === 'ROADMAP' ? 'Base' : 'Satellite';
+  _overs.forEach(n => map.removeOverlayMapTypeId(T[n]));
+  _overs = [];
+  const base = _imgSrc ? _warpType('JTY' + _imgSrc, () => _airSource(_imgSrc))
+             : vw ? _warpType('JTYVW' + lay, () => _vwSource(lay)) : _lastBaseType;
+  if (map.getMapTypeId() !== T[base]) map.setMapTypeId(T[base]);   // 바탕 자체를 바꿔 안 보이는 카카오 위성은 받지 않게
+  if (_lastBaseType === 'HYBRID') {                                // 지명·도로 = 고른 지도의 것 (카카오 위성+지도는 이미 들어 있음)
+    if (vw) _overs.push(_warpType('JTYVWHybrid', () => _vwSource('Hybrid')));
+    else if (_imgSrc) _overs.push('OVERLAY');
   }
+  if (_terrainOn) _overs.push('TERRAIN');
+  if (_cadastralOn) _overs.push('USE_DISTRICT');
+  _overs.forEach(n => map.addOverlayMapTypeId(T[n]));
+}
+function setMapProv(p) { _mapProv = p === 'vworld' ? 'vworld' : 'kakao'; _applyBase(); }
+function changeMapType(value) {   // 지형도·지적도는 직전 영상 위에 겹친다
+  _terrainOn = value === 'TERRAIN'; _cadastralOn = value === 'USE_DISTRICT';
+  if (!_terrainOn && !_cadastralOn) _lastBaseType = value;
+  _applyBase();
+}
+function chgAirYear(y) {
+  _imgSrc = y || '';
+  document.getElementById('airYear').classList.toggle('on', !!_imgSrc);
+  _airMsgShow('', null);
+  _applyBase();
+  if (_imgSrc) _airCheck(600);
 }
 
 // ─── 브이월드 위성 · 촬영연도 영상을 카카오 지도에 (2026-12-25) ───────────────
@@ -2916,7 +2910,7 @@ const _nearLevel = (lo, hi, res, resOf) => {
   return b;
 };
 //  source = { bg, level(해상도), tileOf([경도,위도], L) → 소수 [열,행], corner(L,열,행) → [경도,위도], url(L,열,행) }
-const _vwSource = lay => ({   // lay = 'Satellite' | 'Hybrid'(지명·도로만 든 투명 그림)
+const _vwSource = lay => ({   // lay = 'Satellite' | 'Base' | 'Hybrid'(지명·도로만 든 투명 그림)
   bg: lay === 'Hybrid' ? 'transparent' : '#e8e8e8',
   label: lay === 'Hybrid',
   level: res => _nearLevel(6, 19, res, z => 156543.034 * Math.cos(36.3 * Math.PI / 180) / Math.pow(2, z)),
@@ -2945,7 +2939,7 @@ function _warpImg(url, cb) {
     const done = st => {
       e.st = st; e.wait.splice(0).forEach(f => f(e));
       if (st === 2 && !/ngii/.test(url)) _warpImgs.delete(url);   // 신호가 끊겨 못 받은 것 — 다음에 다시
-      if (_imgSrc && _imgSrc !== 'VW') _airCheck();
+      if (_imgSrc) _airCheck();
     };
     e.img.onload = () => done(1);
     e.img.onerror = () => done(2);
@@ -2994,7 +2988,7 @@ function _airCheck(delay) {
   clearTimeout(_airMsgTimer);
   _airMsgTimer = setTimeout(() => {
     const y = _imgSrc;
-    if (!y || y === 'VW') { _airMsgShow('', null); return; }
+    if (!y) { _airMsgShow('', null); return; }
     const b = map.getBounds(), s = b.getSouthWest(), n = b.getNorthEast(), src = _airSource(y);
     const L = src.level(Math.pow(2, map.getLevel() - 3)), c = { ok: 0, bad: 0, pend: 0 };
     const R = _warpRange(src, [[s.getLng(), s.getLat()], [n.getLng(), s.getLat()], [s.getLng(), n.getLat()], [n.getLng(), n.getLat()]], L);
@@ -3006,12 +3000,12 @@ function _airCheck(delay) {
     _airMsgShow(y, c);
   }, delay == null ? 250 : delay);
 }
-function _initAirYears() {   // 지도 종류 목록의 '촬영연도' 묶음 채우기
+function _initAirYears() {   // 촬영연도 목록 채우기
   _airYearList().then(ys => {
-    const g = document.getElementById('airYearGroup');
-    ys.forEach(y => { const o = document.createElement('option'); o.value = 'AIR_' + y; o.textContent = y + '년'; g.appendChild(o); });
+    const g = document.getElementById('airYear');
+    ys.forEach(y => { const o = document.createElement('option'); o.value = y; o.textContent = y + '년'; g.appendChild(o); });
   });
-  kakao.maps.event.addListener(map, 'idle', () => { if (_imgSrc && _imgSrc !== 'VW') _airCheck(); });
+  kakao.maps.event.addListener(map, 'idle', () => { if (_imgSrc) _airCheck(); });
 }
 
 // ─── 나침반 / 지도 돌리기 (2026-12-25, 브이월드 판과 같은 2단계) ─────────────────
